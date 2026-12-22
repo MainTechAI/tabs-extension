@@ -2,22 +2,44 @@
 
 # Tab Cycler
 
-A small Brave extension that cycles through the tabs of the current window.
+A Brave extension for cycling, searching and organizing tabs from the keyboard.
 
-| Shortcut | Action |
+| Default shortcut | Action |
 | --- | --- |
 | `Alt+S` | Next tab (wraps to the first) |
 | `Alt+A` | Previous tab (wraps to the last) |
+| `Alt+Q` | Last used tab; press again to go back |
+| `Alt+W` | Open the side panel |
+| Not set | Next tab playing sound |
+| Not set | Move the current tab left or right |
 
-It needs no permissions and collects no data.
+Set or change any of them at `brave://extensions/shortcuts`.
+
+## Side panel
+
+- Lists the tabs in the window and shows which are sleeping, pinned or playing sound.
+- Searches titles and addresses. Use the arrow keys to choose a result and `Enter` to open it.
+- Sets what cycling skips: sleeping tabs, pinned tabs, or tabs outside the current group.
 
 ## Install
 
 1. Open `brave://extensions` and turn on **Developer mode**.
 2. Click **Load unpacked** and select this folder.
 
-## Change the shortcuts
+After updating the files, click the reload button on the Tab Cycler card.
 
-Open `brave://extensions/shortcuts` and set the keys you want under **Tab Cycler**.
-If a shortcut does nothing, check there that it is assigned: Brave leaves it empty
-when another extension already uses the same keys.
+## If switching lags
+
+Brave runs hidden extensions at the lowest process priority, and on some computers
+that delays a shortcut by several seconds. There are two ways around it:
+
+- Keep the side panel open. Brave then runs the extension at normal priority.
+- For instant switching without the panel, assign the keys to Brave's own
+  **Next tab** and **Previous tab** commands at `brave://settings/system/shortcuts`,
+  and clear them at `brave://extensions/shortcuts`.
+
+## Permissions
+
+`tabs` and `favicon` are used to list and search tabs, `storage` to save your options,
+and `sidePanel` to show the panel. Nothing is sent anywhere by the extension; Brave may
+sync your options between your own devices.

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Tab Cycler</title>
+    <link rel="stylesheet" href="panel.css">
+    <script type="module" src="panel.js"></script>
+  </head>
+  <body>
+    <header>
+      <input id="search" type="search" placeholder="Search tabs" aria-label="Search tabs" autofocus>
+      <p id="count" role="status"></p>
+    </header>
+    <ul id="tabs" aria-label="Tabs"></ul>
+    <footer>
+      <h2>When cycling</h2>
+      <label><input type="checkbox" name="skipSleeping"> Skip sleeping tabs</label>
+      <label><input type="checkbox" name="skipPinned"> Skip pinned tabs</label>
+      <label><input type="checkbox" name="stayInGroup"> Stay in the current tab group</label>
+      <button id="shortcuts" type="button">Change shortcuts</button>
+    </footer>
+  </body>
+</html>

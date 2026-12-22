@@ -1,12 +1,17 @@
 {
   "manifest_version": 3,
   "name": "Tab Cycler",
-  "version": "1.0.0",
-  "description": "Cycle through the tabs of the current window with a keyboard shortcut.",
-  "minimum_chrome_version": "102",
+  "version": "2.0.0",
+  "description": "Cycle, search and organize tabs with keyboard shortcuts and a side panel.",
+  "minimum_chrome_version": "121",
+  "icons": { "128": "assets/icon-128.png" },
+  "permissions": ["tabs", "storage", "sidePanel", "favicon"],
   "background": {
-    "service_worker": "background.js"
+    "service_worker": "background.js",
+    "type": "module"
   },
+  "action": { "default_title": "Open Tab Cycler" },
+  "side_panel": { "default_path": "panel.html" },
   "commands": {
     "next-tab": {
       "suggested_key": { "default": "Alt+S" },
@@ -15,6 +20,16 @@
     "previous-tab": {
       "suggested_key": { "default": "Alt+A" },
       "description": "Go to the previous tab"
-    }
+    },
+    "last-used-tab": {
+      "suggested_key": { "default": "Alt+Q" },
+      "description": "Go to the last used tab"
+    },
+    "_execute_action": {
+      "suggested_key": { "default": "Alt+W" }
+    },
+    "next-audible-tab": { "description": "Go to the next tab playing sound" },
+    "move-tab-left": { "description": "Move the current tab left" },
+    "move-tab-right": { "description": "Move the current tab right" }
   }
 }
