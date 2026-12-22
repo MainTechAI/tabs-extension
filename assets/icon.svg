@@ -1,4 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#7c3aed"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="26" font-weight="600" fill="#ffffff">TE</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Tab Cycler">
+  <defs>
+    <path id="tab" d="M27.2 24.4 20.9 13.6Q18.8 9.6 23 8.1 32 5.2 41 8.1 45.2 9.6 43.1 13.6L36.8 24.4Q35.6 26.2 33.6 25.6 32 25.2 30.4 25.6 28.4 26.2 27.2 24.4Z"/>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="#1f2a6b"/>
+  <g transform="translate(32 34.6) scale(.94) translate(-32 -32)">
+    <g fill="#aab8ff">
+      <use href="#tab" transform="rotate(72 32 32)"/>
+      <use href="#tab" transform="rotate(144 32 32)"/>
+      <use href="#tab" transform="rotate(216 32 32)"/>
+      <use href="#tab" transform="rotate(288 32 32)"/>
+    </g>
+    <use href="#tab" fill="#ffb627" transform="translate(32 32) scale(1.12) translate(-32 -32)"/>
+  </g>
 </svg>

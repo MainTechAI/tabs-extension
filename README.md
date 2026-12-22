@@ -1,51 +1,46 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<p align="center">
+  <img src="assets/icon.svg" width="112" height="112" alt="Tab Cycler logo">
+</p>
 
-# Tab Cycler
+<h1 align="center">Tab Cycler</h1>
 
-A Brave extension for cycling, searching and organizing tabs from the keyboard.
+<p align="center">Switch tabs in Brave without touching the mouse.</p>
 
-| Default shortcut | Action |
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/panel-dark.png">
+    <img src="assets/panel-light.png" width="320" alt="Tab Cycler side panel with a list of tabs">
+  </picture>
+</p>
+
+| Press | Go to |
 | --- | --- |
-| `Alt+S` | Next tab (wraps to the first) |
-| `Alt+A` | Previous tab (wraps to the last) |
-| `Alt+Q` | Last used tab; press again to go back |
-| `Alt+W` | Open the side panel |
-| Not set | Next tab playing sound |
-| Not set | Move the current tab left or right |
+| <kbd>Alt</kbd> <kbd>S</kbd> | next tab |
+| <kbd>Alt</kbd> <kbd>A</kbd> | previous tab |
+| <kbd>Alt</kbd> <kbd>Q</kbd> | last used tab |
+| <kbd>Alt</kbd> <kbd>W</kbd> | side panel with search |
 
-Set or change any of them at `brave://extensions/shortcuts`.
+You can also jump to the tab playing sound or move tabs left and right. Those have no
+keys by default, so pick your own at `brave://extensions/shortcuts`.
 
-## Side panel
-
-- Lists the tabs in the window and shows which are sleeping, pinned or playing sound.
-- Searches titles and addresses. Use the arrow keys to choose a result and `Enter` to open it.
-- Sets what cycling skips: sleeping tabs, pinned tabs, or tabs outside the current group.
+Lots of sleeping tabs? Tick "Skip sleeping tabs" in the panel.
 
 ## Install
 
-1. Open `brave://extensions` and turn on **Developer mode**.
-2. Click **Load unpacked** and select this folder.
+1. [Download the ZIP](https://github.com/MainTechAI/tabs-extension/archive/refs/heads/master.zip) and unzip it somewhere you won't delete it.
+2. Go to `brave://extensions` and turn on Developer mode.
+3. Click "Load unpacked" and pick the folder.
 
-After updating the files, click the reload button on the Tab Cycler card.
+## If it feels slow
 
-## Hide the top tab bar
+Keep the side panel open. Brave slows down extensions it can't see, and on some
+computers that means waiting a few seconds for a tab to switch.
 
-Brave does not let extensions hide its tab bar. To remove it, open
-`brave://settings/?search=vertical` and turn on **Use vertical tabs**, which moves
-the tabs to the side of the window.
+## Privacy
 
-## If switching lags
+Brave will say the extension can read your browsing history. It needs that to show tab
+titles in the panel. It doesn't collect anything.
 
-Brave runs hidden extensions at the lowest process priority, and on some computers
-that delays a shortcut by several seconds. There are two ways around it:
+## License
 
-- Keep the side panel open. Brave then runs the extension at normal priority.
-- For instant switching without the panel, assign the keys to Brave's own
-  **Next tab** and **Previous tab** commands at `brave://settings/system/shortcuts`,
-  and clear them at `brave://extensions/shortcuts`.
-
-## Permissions
-
-`tabs` and `favicon` are used to list and search tabs, `storage` to save your options,
-and `sidePanel` to show the panel. Nothing is sent anywhere by the extension; Brave may
-sync your options between your own devices.
+[MIT](LICENSE). Bug reports and pull requests are welcome.

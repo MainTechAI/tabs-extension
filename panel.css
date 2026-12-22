@@ -5,8 +5,8 @@
   --muted: light-dark(#625f69, #a3a1ac);
   --line: light-dark(#dedce3, #35343c);
   --hover: light-dark(#f2f0f6, #28272e);
-  --current: light-dark(#e9defd, #3b2a5e);
-  --accent: light-dark(#6d28d9, #a78bfa);
+  --current: light-dark(#e0e6ff, #2b3775);
+  --accent: light-dark(#3a49b8, #aab8ff);
 }
 
 * { box-sizing: border-box; }
