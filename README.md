@@ -28,6 +28,12 @@ Set or change any of them at `brave://extensions/shortcuts`.
 
 After updating the files, click the reload button on the Tab Cycler card.
 
+## Hide the top tab bar
+
+Brave does not let extensions hide its tab bar. To remove it, open
+`brave://settings/?search=vertical` and turn on **Use vertical tabs**, which moves
+the tabs to the side of the window.
+
 ## If switching lags
 
 Brave runs hidden extensions at the lowest process priority, and on some computers
