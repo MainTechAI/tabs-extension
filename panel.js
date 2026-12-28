@@ -10,9 +10,15 @@ let shown = [];
 let selectedId = null;
 let lastActiveId = null;
 
-function faviconUrl(pageUrl) {
+const NO_ICON =
+  "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6' fill='%23888'/></svg>";
+
+function faviconUrl(tab) {
+  // Firefox puts the icon itself on the tab. Chromium serves it from its cache.
+  if (!chrome.sidePanel) return tab.favIconUrl || NO_ICON;
+
   const url = new URL(chrome.runtime.getURL("/_favicon/"));
-  url.searchParams.set("pageUrl", pageUrl);
+  url.searchParams.set("pageUrl", tab.url || "");
   url.searchParams.set("size", "32");
   return url.href;
 }
@@ -37,9 +43,9 @@ function describe(tab) {
 
 function updateRow(row, tab) {
   const title = tab.title || tab.url || "Untitled";
-  const icon = faviconUrl(tab.url || "");
+  const icon = faviconUrl(tab);
   const image = row.querySelector("img");
-  if (image.src !== icon) image.src = icon;
+  if (image.getAttribute("src") !== icon) image.setAttribute("src", icon);
   row.querySelector(".title").textContent = title;
   row.querySelector(".state").textContent = describe(tab);
   row.querySelector(".open").title = `${title}\n${tab.url ?? ""}`;
@@ -126,8 +132,13 @@ for (const box of document.querySelectorAll("footer input")) {
   box.addEventListener("change", () => chrome.storage.sync.set({ [box.name]: box.checked }));
 }
 
-document.querySelector("#shortcuts").addEventListener("click", () => {
-  chrome.tabs.create({ url: "brave://extensions/shortcuts" });
-});
+const shortcuts = document.querySelector("#shortcuts");
+if (chrome.commands.openShortcutSettings) {
+  shortcuts.addEventListener("click", () => chrome.commands.openShortcutSettings());
+} else if (chrome.sidePanel) {
+  shortcuts.addEventListener("click", () => chrome.tabs.create({ url: "chrome://extensions/shortcuts" }));
+} else {
+  shortcuts.hidden = true;
+}
 
 await render();

@@ -66,4 +66,9 @@ chrome.commands.onCommand.addListener((command, tab) => {
   queue = queue.then(() => run(command, tab?.windowId)).catch(console.error);
 });
 
-chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(console.error);
+if (chrome.sidePanel) {
+  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(console.error);
+} else {
+  // Firefox has a sidebar instead of a side panel.
+  chrome.action.onClicked.addListener(() => chrome.sidebarAction.toggle());
+}
