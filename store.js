@@ -63,9 +63,9 @@ export async function arrange({ windowId, tabId, action, targetId = null, where 
   // Leave trees alone that are being moved, or moved past, while tabs of theirs are missing.
   const first = Math.min(node.index, plan.before);
   const last = Math.max(node.index + node.size, plan.before);
-  for (const root of new Set(nodes.slice(first, last).map(rootOf))) {
-    if (await isIncomplete(tree, root)) return;
-  }
+  const roots = new Set(nodes.slice(first, last).map(rootOf));
+  const affected = nodes.filter((other) => roots.has(rootOf(other)));
+  if (await isIncomplete(tree, affected.map(({ tab }) => tab))) return;
 
   // The browser can refuse a move, so change the tree only afterwards.
   await moveBranch(nodes, node, plan.before);
@@ -125,16 +125,23 @@ async function moveTab(tabId, index) {
   }
 }
 
-async function moveUnit({ groupId, tabId, staysUngrouped }, index) {
+async function moveUnit({ groupId, tabId }, index) {
   if (groupId !== undefined) return chrome.tabGroups.move(groupId, { index });
-  // Firefox answers with a list, and adds a tab to the group it lands next to.
-  const [tab] = [await moveTab(tabId, index)].flat();
-  if (staysUngrouped && tab?.groupId >= 0) await leaveGroup(tab.id, index).catch(console.error);
+  const [tab] = [await moveTab(tabId, index)].flat(); // Firefox answers with a list.
+  return tab;
 }
 
-async function leaveGroup(tabId, index) {
-  await chrome.tabs.ungroup(tabId);
-  if ((await chrome.tabs.get(tabId)).index !== index) await chrome.tabs.move(tabId, { index });
+// Firefox adds a tab to the group of the neighbor it moves past.
+async function leaveGroup({ staysUngrouped }, tab, index, forward) {
+  if (!staysUngrouped || !(tab?.groupId >= 0)) return;
+  try {
+    await chrome.tabs.ungroup(tab.id);
+  } catch {
+    // Come back from the other side, past the other neighbor.
+    await chrome.tabs.move(tab.id, { index: index + (forward ? 1 : -1) });
+  }
+  if ((await chrome.tabs.get(tab.id)).index !== index) await chrome.tabs.move(tab.id, { index });
+  if ((await chrome.tabs.get(tab.id)).groupId >= 0) throw new Error("The tab is stuck in a group.");
 }
 
 export async function moveBranch(nodes, node, before) {
@@ -146,16 +153,20 @@ export async function moveBranch(nodes, node, before) {
   let movedSize = 0;
   try {
     for (const unit of splitIntoUnits(nodes, node, before)) {
-      await moveUnit(unit, forward ? before - unit.size : before + movedSize);
+      const index = forward ? before - unit.size : before + movedSize;
+      const tab = await moveUnit(unit, index);
       moved.push(unit);
       movedSize += unit.size;
+      await leaveGroup(unit, tab, index, forward);
     }
   } catch (error) {
     // Put back what already moved, so that the branch stays together.
     let offset = 0;
     for (const unit of moved) {
       const index = forward ? node.index + offset : node.index + movedSize - unit.size;
-      await moveUnit(unit, index).catch(console.error);
+      await moveUnit(unit, index)
+        .then((tab) => leaveGroup(unit, tab, index, !forward))
+        .catch(console.error);
       offset += unit.size;
     }
     throw error;
@@ -236,7 +247,7 @@ async function restore(tree, tabs) {
     const arrived = tabs.filter((tab) => !seen.has(name(tab))).map(({ id }) => id);
     restoring.seen = tabs.map(name);
 
-    const canSwitch = !tree.source || now < restoring.switchUntil;
+    const canSwitch = now < restoring.switchUntil;
     const best = pickCopy(copies, tree, tabs, canSwitch ? arrived : []);
     if (best) {
       tree.source = best.key;
@@ -272,8 +283,8 @@ async function removeOldCopies(copies, source) {
 }
 
 // The copy that has the most in common with the open tabs, at least half. Of equal copies it
-// takes one that no other window uses, then the newest. A copy other than the current one
-// must contain one of the tabs that just arrived.
+// takes one that no other window uses, then the newest. To replace the current copy, another
+// one must contain a tab that just arrived.
 function pickCopy(copies, tree, tabs, arrived) {
   let best = null;
   for (const { key, saved, isUsed } of copies) {
@@ -281,7 +292,8 @@ function pickCopy(copies, tree, tabs, arrived) {
     const found = findTabs(saved, isCurrent ? tree.restoring.found : [], tabs);
     const shared = found.filter((id) => id !== null).length;
     const likeness = shared / (saved.length + tabs.length - shared);
-    if (!isCurrent && (likeness < 0.5 || !arrived.some((id) => found.includes(id)))) continue;
+    const isAllowed = !tree.source || arrived.some((id) => found.includes(id));
+    if (!isCurrent && (likeness < 0.5 || !isAllowed)) continue;
     if (!best || likeness > best.likeness || (likeness === best.likeness && best.isUsed && !isUsed)) {
       best = { key, saved, found, likeness, isUsed };
     }
@@ -289,18 +301,21 @@ function pickCopy(copies, tree, tabs, arrived) {
   return best;
 }
 
-// Whether tabs of this tree are still missing. Rearranging it now would cut them off.
-async function isIncomplete(tree, root) {
+// Whether the trees of these tabs still miss tabs. Rearranging them now would cut those off.
+async function isIncomplete(tree, tabs) {
   if (!tree.restoring || !tree.source) return false;
   const { [tree.source]: copy } = await local.get(tree.source);
+  if (!copy) return false;
   const { found } = tree.restoring;
-  return Boolean(
-    copy?.tabs.some(([, parent], i) => {
-      if (found[i] !== null) return false;
-      while (parent >= 0 && found[parent] !== root.tab.id) parent = copy.tabs[parent][1];
-      return parent >= 0;
-    }),
-  );
+  const roots = [];
+  copy.tabs.forEach(([, parent], i) => roots.push(parent < 0 ? i : roots[parent]));
+  const isNested = (i) => copy.tabs[i][1] >= 0 || roots.lastIndexOf(i) > i;
+  const incomplete = new Set(roots.filter((_, i) => found[i] === null && isNested(i)));
+  return tabs.some(({ id, status }) => {
+    const i = found.indexOf(id);
+    // A tab that is still loading may turn out to be the missing one.
+    return i < 0 ? incomplete.size > 0 && status === "loading" : incomplete.has(roots[i]);
+  });
 }
 
 function applySaved(tree, saved) {
