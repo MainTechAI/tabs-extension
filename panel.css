@@ -1,91 +1,264 @@
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#ffffff, #1b1b1f);
-  --text: light-dark(#1d1b20, #ececf1);
-  --muted: light-dark(#625f69, #a3a1ac);
-  --line: light-dark(#dedce3, #35343c);
-  --hover: light-dark(#f2f0f6, #28272e);
-  --current: light-dark(#e0e6ff, #2b3775);
+  --row: 34px;
+  --indent: 14px;
+
+  --base: light-dark(#e6eaff, #0d1230);
+  --glow-1: light-dark(#aab8ff, #3443b0);
+  --glow-2: light-dark(#ffdf9e, #6d4314);
+  --glow-3: light-dark(#c4ecff, #123a63);
+  --text: light-dark(#141a44, #eef0ff);
+  --muted: light-dark(#4c5380, #a9b1dc);
+  --line: light-dark(#1f2a6b33, #aab8ff3d);
+  --hover: light-dark(#ffffff73, #ffffff14);
   --accent: light-dark(#3a49b8, #aab8ff);
+  --mark: light-dark(#c47a00, #ffb627);
+
+  --glass: light-dark(#ffffff7a, #2a347566);
+  --rim: light-dark(#ffffffe6, #ffffff4d);
+  --rim-low: light-dark(#1f2a6b24, #00000066);
+  --shade: light-dark(#1f2a6b2e, #00000080);
 }
 
 * { box-sizing: border-box; }
 
 body {
-  display: flex;
-  flex-direction: column;
+  position: relative;
   height: 100vh;
   margin: 0;
-  background: var(--bg);
+  overflow: hidden;
+  background:
+    radial-gradient(70% 38% at 8% 4%, var(--glow-1), transparent),
+    radial-gradient(70% 34% at 100% 38%, var(--glow-3), transparent),
+    radial-gradient(80% 36% at 78% 100%, var(--glow-2), transparent),
+    var(--base);
   color: var(--text);
-  font: 13px/1.4 system-ui, sans-serif;
+  font: 13px/1.4 "Segoe UI Variable Text", system-ui, sans-serif;
 }
 
-header, footer { padding: 12px; }
-header { border-bottom: 1px solid var(--line); }
-footer { border-top: 1px solid var(--line); }
+/* A bright top edge, a dark lower edge and a soft inner glow make a flat box read as glass. */
+.glass, #tabs::before {
+  border: 0;
+  background: linear-gradient(170deg, var(--rim) -40%, transparent 45%), var(--glass);
+  box-shadow:
+    inset 0 1px 1px var(--rim),
+    inset 1px 0 1px -0.5px var(--rim),
+    inset 0 -1px 1px var(--rim-low),
+    inset 0 0 12px -4px var(--rim),
+    0 6px 18px -6px var(--shade);
+}
+
+.glass {
+  z-index: 1;
+  -webkit-backdrop-filter: blur(14px) saturate(1.8);
+  backdrop-filter: blur(14px) saturate(1.8);
+}
+
+header, footer {
+  position: absolute;
+  inset-inline: 10px;
+  display: flex;
+  align-items: center;
+  height: 40px;
+  border-radius: 20px;
+}
+
+header { top: 10px; padding-inline: 14px; }
+footer { bottom: 10px; padding-inline: 6px; }
+header:focus-within { outline: 2px solid var(--accent); }
 
 #search {
-  width: 100%;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: transparent;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
   color: inherit;
   font: inherit;
 }
 
-:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+#search::placeholder { color: var(--muted); opacity: 1; }
+#count { flex: none; margin-left: 8px; color: var(--muted); font-size: 12px; }
 
-#count { margin: 8px 0 0; color: var(--muted); font-size: 12px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* The tab list */
 
 #tabs {
-  flex: 1;
-  min-height: 0;
+  position: relative;
+  height: 100%;
   margin: 0;
-  padding: 6px;
-  overflow-y: auto;
+  padding: 58px 8px 72px;
+  overflow: hidden auto;
+  scroll-padding: 60px 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
   list-style: none;
 }
 
-#tabs li { display: flex; align-items: center; border-radius: 8px; }
+/* Not inherited, so moving the lens does not restyle every row. */
+@property --lens {
+  syntax: "<integer>";
+  inherits: false;
+  initial-value: 0;
+}
+
+/* The lens: one piece of glass that slides to the active tab. */
+#tabs::before {
+  --lens: inherit;
+  content: "";
+  position: absolute;
+  inset-inline: 8px;
+  height: var(--row);
+  border-radius: 17px;
+  opacity: 0;
+  transform: translateY(calc(var(--lens) * var(--row)));
+  transition: transform 0.32s cubic-bezier(0.3, 1.35, 0.5, 1);
+}
+
+#tabs.has-lens::before { opacity: 1; }
+
+#tabs li {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: var(--row);
+  padding-left: calc(4px + var(--level) * var(--indent));
+  padding-right: 4px;
+  border-radius: 17px;
+  cursor: default;
+  content-visibility: auto;
+  contain-intrinsic-height: var(--row);
+}
+
 #tabs li:hover { background: var(--hover); }
 #tabs li.selected { box-shadow: inset 0 0 0 2px var(--accent); }
-#tabs li.active { background: var(--current); }
-#tabs li.sleeping .open { color: var(--muted); }
+#tabs li[aria-selected="true"] .title { font-weight: 600; }
+#tabs li.sleeping .title { color: var(--muted); }
 #tabs li.sleeping img { opacity: 0.5; }
+#tabs li.dragged { opacity: 0.4; }
+
+/* One guide line for each level of nesting. */
+#tabs li::before {
+  content: "";
+  position: absolute;
+  left: 13px;
+  width: calc(var(--level) * var(--indent) - 1px);
+  height: 100%;
+  background: repeating-linear-gradient(to right, var(--line) 0 1px, transparent 1px var(--indent));
+}
+
+/* Where a dragged tab will land. */
+#tabs li[data-drop="inside"] { background: var(--hover); box-shadow: inset 0 0 0 2px var(--mark); }
+
+#tabs li[data-drop="before"]::after,
+#tabs li[data-drop="after"]::after {
+  content: "";
+  position: absolute;
+  right: 8px;
+  left: calc(8px + var(--level) * var(--indent));
+  height: 3px;
+  border-radius: 2px;
+  background: var(--mark);
+}
+
+#tabs li[data-drop="before"]::after { top: 0; }
+#tabs li[data-drop="after"]::after { bottom: 0; }
+#tabs.drop-end li:last-child { box-shadow: inset 0 -3px 0 -1px var(--mark); }
+
+.twist { flex: none; align-self: stretch; width: 20px; }
+
+[aria-expanded] > .twist::before {
+  content: "";
+  display: block;
+  width: 6px;
+  height: 6px;
+  margin: 13px 6px;
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+  transition: transform 0.15s;
+}
+
+[aria-expanded="true"] > .twist::before { transform: translateY(-1px) rotate(45deg); }
+
+#tabs img { flex: none; width: 16px; height: 16px; margin-right: 9px; }
+.title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.state { flex: none; margin-left: 6px; color: var(--muted); font-size: 11px; }
 
 button { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 
-.open {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 7px 8px;
-  border-radius: 8px;
-  text-align: left;
-}
-
-.open img { flex: none; width: 16px; height: 16px; }
-.title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.state { flex: none; color: var(--muted); font-size: 11px; }
-
 .close {
   flex: none;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
+  width: 26px;
+  height: 26px;
+  margin-left: 2px;
+  padding: 0;
+  border-radius: 50%;
   color: var(--muted);
   font-size: 16px;
   line-height: 1;
+  opacity: 0;
 }
 
-.close:hover { color: var(--text); }
+li:hover .close, li:focus-within .close, li[aria-selected="true"] .close { opacity: 1; }
+.close:hover { background: var(--hover); color: var(--text); }
 
-footer h2 { margin: 0 0 6px; font-size: 13px; font-weight: 600; }
-footer label { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
-footer input { margin: 0; accent-color: var(--accent); }
-#shortcuts { margin-top: 8px; padding: 0; color: var(--accent); }
-#shortcuts:hover { text-decoration: underline; }
+/* Shortcuts and options */
+
+#shortcuts {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap; /* a hint that does not fit drops out of view whole */
+  gap: 0 12px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  overflow: hidden;
+  border-radius: 14px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 28px;
+  white-space: nowrap;
+}
+
+#shortcuts:disabled { cursor: default; }
+#shortcuts:enabled:hover, #more:hover { background: var(--hover); color: var(--text); }
+
+kbd { color: var(--text); font: inherit; font-weight: 600; }
+
+#more { flex: none; width: 28px; height: 28px; padding: 6px; border-radius: 50%; }
+#more svg { display: block; fill: none; stroke: currentColor; stroke-linecap: round; stroke-width: 1.4; }
+
+#options {
+  position: fixed;
+  inset: auto 10px 58px;
+  width: auto;
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: 22px;
+  color: inherit;
+  /* Text sits on this one, so it is less see-through. */
+  --glass: light-dark(#f4f6ffd9, #1b2354e0);
+}
+
+#options h2 { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
+#options label + h2 { margin-top: 12px; }
+#options label { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+#options input { margin: 0; accent-color: var(--accent); }
+#options p { margin: 0 0 4px; color: var(--muted); }
+
+@media (prefers-reduced-motion: reduce) {
+  #tabs::before, .twist::before { transition: none !important; }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root { --glass: light-dark(#ffffff, #232c63); }
+  .glass { -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+
+@media (forced-colors: active) {
+  .glass, #tabs li[aria-selected="true"] { border: 1px solid; }
+}

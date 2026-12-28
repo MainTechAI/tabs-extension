@@ -1,4 +1,11 @@
 import { getSettings, isSleeping } from "./settings.js";
+import { buildNodes, loadTree, moveBranch, planStep, replaceTabId, rootOf } from "./tree.js";
+
+// Kept in memory so a key press does not wait for storage.
+let settings = getSettings();
+chrome.storage.sync.onChanged.addListener(() => {
+  settings = getSettings();
+});
 
 const activate = (tab) => chrome.tabs.update(tab.id, { active: true });
 
@@ -10,24 +17,40 @@ function findFrom(tabs, current, step, accepts) {
   }
 }
 
-async function cycle(tabs, current, step) {
-  const { skipSleeping, skipPinned, stayInGroup } = await getSettings();
-  const target = findFrom(
-    tabs,
-    current,
-    step,
-    (tab) =>
-      !(skipSleeping && isSleeping(tab)) &&
-      !(skipPinned && tab.pinned) &&
-      !(stayInGroup && tab.groupId !== current.groupId),
+async function getNodes(tabs) {
+  const { parents } = await loadTree(tabs[0].windowId, tabs);
+  return buildNodes(tabs, parents);
+}
+
+// A tab belongs to its tree, or to its browser tab group when it is not in a tree.
+async function getGroups(tabs) {
+  const nodes = await getNodes(tabs);
+  return new Map(
+    nodes.map((node) => {
+      const root = rootOf(node);
+      return [node.tab.id, root.size > 1 ? `tree ${root.tab.id}` : `group ${node.tab.groupId}`];
+    }),
   );
+}
+
+async function cycle(tabs, current, step) {
+  const { skipSleeping, skipPinned, stayInGroup } = await settings;
+  const groups = stayInGroup ? await getGroups(tabs) : null;
+  const accepts = (tab) =>
+    !(skipPinned && tab.pinned) && (!groups || groups.get(tab.id) === groups.get(current.id));
+
+  // With no awake tab left, wake a sleeping one instead of doing nothing.
+  const target =
+    (skipSleeping && findFrom(tabs, current, step, (tab) => accepts(tab) && !isSleeping(tab))) ||
+    findFrom(tabs, current, step, accepts);
   if (target) await activate(target);
 }
 
 async function goToLastUsed(tabs, current) {
-  const [target] = tabs
-    .filter((tab) => tab !== current)
-    .sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0));
+  let target;
+  for (const tab of tabs) {
+    if (tab !== current && !(target?.lastAccessed >= (tab.lastAccessed ?? 0))) target = tab;
+  }
   if (target) await activate(target);
 }
 
@@ -36,12 +59,12 @@ async function goToAudible(tabs, current) {
   if (target) await activate(target);
 }
 
+// Moves the current tab, with the tabs nested under it, past its neighbor.
 async function move(tabs, current, step) {
-  const neighbor = tabs[current.index + step];
-  // Pinned and unpinned tabs cannot trade places.
-  if (neighbor?.pinned === current.pinned) {
-    await chrome.tabs.move(current.id, { index: neighbor.index });
-  }
+  const nodes = await getNodes(tabs);
+  const node = nodes[current.index];
+  const plan = planStep(nodes, node, step);
+  if (plan) await moveBranch(nodes, node, plan.before);
 }
 
 const COMMANDS = {
@@ -59,12 +82,14 @@ async function run(command, windowId) {
   if (current) await COMMANDS[command]?.(tabs, current);
 }
 
-// Run one command at a time so rapid key presses never skip or repeat a tab.
+// Run one thing at a time so rapid key presses never skip or repeat a tab.
 let queue = Promise.resolve();
+const enqueue = (task) => {
+  queue = queue.then(task).catch(console.error);
+};
 
-chrome.commands.onCommand.addListener((command, tab) => {
-  queue = queue.then(() => run(command, tab?.windowId)).catch(console.error);
-});
+chrome.commands.onCommand.addListener((command, tab) => enqueue(() => run(command, tab?.windowId)));
+chrome.tabs.onReplaced.addListener((newId, oldId) => enqueue(() => replaceTabId(oldId, newId)));
 
 if (chrome.sidePanel) {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(console.error);

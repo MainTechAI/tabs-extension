@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Tab Cycler",
-  "version": "2.1.0",
-  "description": "Cycle, search and organize tabs with keyboard shortcuts and a side panel.",
+  "version": "2.2.0",
+  "description": "Cycle, search and arrange tabs in a tree with keyboard shortcuts and a side panel.",
   "minimum_chrome_version": "121",
   "icons": {
     "16": "assets/icon-16.png",
@@ -48,13 +48,13 @@
     },
     "last-used-tab": {
       "suggested_key": { "default": "Alt+Q" },
-      "description": "Go to the last used tab"
+      "description": "Switch between your two latest tabs"
     },
     "_execute_action": {
       "suggested_key": { "default": "Alt+W" }
     },
     "next-audible-tab": { "description": "Go to the next tab playing sound" },
-    "move-tab-left": { "description": "Move the current tab left" },
-    "move-tab-right": { "description": "Move the current tab right" }
+    "move-tab-left": { "description": "Move the current tab and its nested tabs left" },
+    "move-tab-right": { "description": "Move the current tab and its nested tabs right" }
   }
 }

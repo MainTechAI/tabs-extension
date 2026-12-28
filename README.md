@@ -4,12 +4,12 @@
 
 <h1 align="center">Tab Cycler</h1>
 
-<p align="center">Switch browser tabs without touching the mouse.<br>For Firefox, Brave, Chrome, Edge and other Chromium browsers.</p>
+<p align="center">Switch tabs from the keyboard and sort them into trees.<br>For Firefox, Brave, Chrome, Edge and other Chromium browsers.</p>
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/panel-dark.png">
-    <img src="assets/panel-light.png" width="320" alt="Tab Cycler side panel with a list of tabs">
+    <img src="assets/panel-light.png" width="320" alt="Tab Cycler panel with tabs nested under each other">
   </picture>
 </p>
 
@@ -17,13 +17,24 @@
 | --- | --- |
 | <kbd>Alt</kbd> <kbd>S</kbd> | next tab |
 | <kbd>Alt</kbd> <kbd>A</kbd> | previous tab |
-| <kbd>Alt</kbd> <kbd>Q</kbd> | last used tab |
+| <kbd>Alt</kbd> <kbd>Q</kbd> | the tab you were just on, press again to go back |
 | <kbd>Alt</kbd> <kbd>W</kbd> | side panel with search |
 
 You can also jump to the tab playing sound or move tabs left and right. Those have no
-keys by default, so pick your own with "Change shortcuts" in the panel.
+keys by default. Click the shortcuts at the bottom of the panel to pick your own.
 
-Lots of sleeping tabs? Tick "Skip sleeping tabs" in the panel.
+Lots of sleeping tabs? Tick "Skip sleeping tabs" in the panel's options. If every other
+tab is asleep, <kbd>Alt</kbd> <kbd>S</kbd> wakes the next one.
+
+## Arrange tabs
+
+Drag a tab in the panel to move it. Drop it on another tab to nest it there. Nested tabs
+move with their parent, and the arrow next to it folds them away.
+
+On the keyboard, pick a tab in the panel and hold <kbd>Alt</kbd>: up and down move it,
+right nests it, left takes it out.
+
+Your trees are still there after a restart.
 
 ## Install
 
@@ -51,7 +62,8 @@ may do the same.
 ## Privacy
 
 Your browser will say the extension can see your tabs or browsing history. It needs that
-to show tab titles in the panel. It doesn't collect anything.
+to show tab titles in the panel. It doesn't collect anything. To bring trees back after a
+restart it keeps scrambled tab addresses on your computer, never for private windows.
 
 ## License
 
