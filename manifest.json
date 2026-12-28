@@ -10,7 +10,7 @@
     "48": "assets/icon-48.png",
     "128": "assets/icon-128.png"
   },
-  "permissions": ["tabs", "storage", "sidePanel", "favicon"],
+  "permissions": ["tabs", "tabGroups", "storage", "sidePanel", "favicon"],
   "background": {
     "service_worker": "background.js",
     "scripts": ["background.js"],

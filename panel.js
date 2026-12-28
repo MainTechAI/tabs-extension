@@ -183,41 +183,28 @@ function scheduleRender() {
   }, 30);
 }
 
-// Keeps the saved copy of the tree matching the tabs.
-let saveTimer;
-function scheduleSave() {
-  clearTimeout(saveTimer);
-  if (!windowClosing) saveTimer = setTimeout(ask, 1000, "save");
-}
-
 function onTabsChanged(changedWindowId) {
-  if (changedWindowId !== windowId) return;
-  scheduleRender();
-  scheduleSave();
+  if (changedWindowId === windowId) scheduleRender();
 }
 
 chrome.tabs.onCreated.addListener((tab) => onTabsChanged(tab.windowId));
 chrome.tabs.onMoved.addListener((id, info) => onTabsChanged(info.windowId));
 chrome.tabs.onAttached.addListener((id, info) => onTabsChanged(info.newWindowId));
 chrome.tabs.onDetached.addListener((id, info) => onTabsChanged(info.oldWindowId));
-chrome.tabs.onReplaced.addListener(() => onTabsChanged(windowId));
+chrome.tabs.onReplaced.addListener((newId, oldId) => {
+  if (nodes.some(({ tab }) => tab.id === oldId)) scheduleRender();
+});
 chrome.tabs.onRemoved.addListener((id, info) => {
-  // Tabs close one by one with their window. That must not empty the saved tree.
   if (info.isWindowClosing && info.windowId === windowId) windowClosing = true;
   onTabsChanged(info.windowId);
 });
-chrome.tabs.onActivated.addListener((info) => {
-  if (info.windowId === windowId) scheduleRender();
-});
+chrome.tabs.onActivated.addListener((info) => onTabsChanged(info.windowId));
 
 const SHOWN_PROPERTIES = [
   "title", "url", "status", "favIconUrl", "audible", "mutedInfo", "pinned", "discarded",
 ];
 chrome.tabs.onUpdated.addListener((id, change, tab) => {
-  if (change.url) onTabsChanged(tab.windowId);
-  else if (tab.windowId === windowId && SHOWN_PROPERTIES.some((name) => name in change)) {
-    scheduleRender();
-  }
+  if (SHOWN_PROPERTIES.some((name) => name in change)) onTabsChanged(tab.windowId);
 });
 chrome.storage.session.onChanged.addListener((changes) => {
   if (treeKey(windowId) in changes) scheduleRender();

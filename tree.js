@@ -27,9 +27,17 @@ export function buildNodes(tabs, parents) {
   return nodes;
 }
 
-export function parentsOf(nodes) {
-  const nested = nodes.filter((node) => node.parent);
-  return Object.fromEntries(nested.map((node) => [node.tab.id, node.parent.tab.id]));
+// Drops links that no longer match what is shown. Links with a missing tab stay: it may be
+// closed, and its nested tabs still need the way to its parent, or be about to get a new id.
+export function tidyLinks(parents, nodes) {
+  const open = new Map(nodes.map((node) => [node.tab.id, node]));
+  return Object.fromEntries(
+    Object.entries(parents).flatMap(([id, parent]) => {
+      const node = open.get(Number(id));
+      if (!node || !open.has(parent)) return [[id, parent]];
+      return node.parent ? [[id, node.parent.tab.id]] : [];
+    }),
+  );
 }
 
 export function rootOf(node) {
@@ -52,10 +60,11 @@ export function planStep(nodes, node, direction) {
   const isSibling = (other) => other?.parent === node.parent && other.tab.pinned === node.tab.pinned;
   if (direction > 0) {
     const next = nodes[node.index + node.size];
-    return isSibling(next) ? { before: next.index + next.size, parent: node.parent } : undefined;
+    if (!isSibling(next)) return;
+    return check(nodes, node, { before: next.index + next.size, parent: node.parent });
   }
   const previous = nodes.slice(0, node.index).findLast(isSibling);
-  return previous && { before: previous.index, parent: node.parent };
+  return previous && check(nodes, node, { before: previous.index, parent: node.parent });
 }
 
 export function planIndent(nodes, node) {
@@ -65,7 +74,18 @@ export function planIndent(nodes, node) {
 
 export function planOutdent(nodes, node) {
   const { parent } = node;
-  return parent ? { before: parent.index + parent.size, parent: parent.parent } : undefined;
+  if (!parent) return;
+  return check(nodes, node, { before: parent.index + parent.size, parent: parent.parent });
+}
+
+// The browser cannot put a tab group in the middle of another one.
+function breaksGroup(nodes, node, before) {
+  if (before === node.index || before === node.index + node.size) return false; // stays put
+  const groupOf = (index) => nodes[index]?.tab.groupId ?? -1;
+  const outer = groupOf(before);
+  if (outer < 0 || groupOf(before - 1) !== outer) return false;
+  const branch = nodes.slice(node.index, node.index + node.size);
+  return branch.some(({ tab }) => tab.groupId >= 0 && tab.groupId !== outer);
 }
 
 function check(nodes, node, plan) {
@@ -73,6 +93,7 @@ function check(nodes, node, plan) {
   const splitsItself = plan.before > node.index && plan.before < end;
   const insideItself = plan.parent && plan.parent.index >= node.index && plan.parent.index < end;
   if (splitsItself || insideItself || plan.parent?.tab.pinned) return;
+  if (breaksGroup(nodes, node, plan.before)) return;
 
   // The browser keeps pinned tabs in front of all others.
   const pinned = nodes.filter(({ tab }) => tab.pinned).length;

@@ -1,6 +1,6 @@
 import { getSettings, isSleeping } from "./settings.js";
 import {
-  arrange, collapse, forgetWindow, load, loadTree, moveBranch, replaceTabId, save,
+  arrange, collapse, forgetWindow, load, loadTree, moveBranch, noteNewId, replaceTabId, save,
 } from "./store.js";
 import { buildNodes, planStep, rootOf } from "./tree.js";
 
@@ -69,7 +69,6 @@ async function move(tabs, current, step) {
   const plan = planStep(nodes, node, step);
   if (!plan) return;
   await moveBranch(nodes, node, plan.before);
-  await save(current);
 }
 
 const COMMANDS = {
@@ -93,16 +92,59 @@ let queue = Promise.resolve();
 const enqueue = (task) => (queue = queue.then(task).catch(console.error));
 
 chrome.commands.onCommand.addListener((command, tab) => enqueue(() => run(command, tab?.windowId)));
-chrome.tabs.onReplaced.addListener((newId, oldId) => enqueue(() => replaceTabId(oldId, newId)));
-chrome.windows.onRemoved.addListener((windowId) => enqueue(() => forgetWindow(windowId)));
+chrome.tabs.onReplaced.addListener((newId, oldId) => {
+  noteNewId(oldId, newId);
+  enqueue(async () => (await replaceTabId(oldId, newId)).forEach((windowId) => scheduleSave(windowId)));
+});
+
+// Saving trees, also while the panel is closed. Waits a moment to combine changes.
+
+const saveTimers = new Map();
+const closingWindows = new Set();
+
+function scheduleSave(windowId, delay = 1000) {
+  clearTimeout(saveTimers.get(windowId));
+  saveTimers.set(windowId, setTimeout(() => enqueue(() => saveNow(windowId)), delay));
+}
+
+async function saveNow(windowId) {
+  clearTimeout(saveTimers.get(windowId));
+  saveTimers.delete(windowId);
+  // Tabs close one by one with their window. That must not empty the saved tree.
+  if (closingWindows.has(windowId)) return;
+  const retryAt = await save({ windowId });
+  if (retryAt) scheduleSave(windowId, Math.max(retryAt - Date.now(), 0) + 50);
+}
+
+chrome.tabs.onUpdated.addListener((id, change, tab) => {
+  if (change.url) scheduleSave(tab.windowId);
+});
+chrome.tabs.onMoved.addListener((id, { windowId }) => scheduleSave(windowId));
+chrome.tabs.onAttached.addListener((id, { newWindowId }) => scheduleSave(newWindowId));
+chrome.tabs.onDetached.addListener((id, { oldWindowId }) => scheduleSave(oldWindowId));
+chrome.tabs.onRemoved.addListener((id, { windowId, isWindowClosing }) => {
+  if (isWindowClosing) closingWindows.add(windowId);
+  else scheduleSave(windowId);
+});
+chrome.windows.onRemoved.addListener((windowId) => {
+  clearTimeout(saveTimers.get(windowId));
+  saveTimers.delete(windowId);
+  enqueue(async () => {
+    await forgetWindow(windowId);
+    closingWindows.delete(windowId);
+  });
+});
 
 // What the panel can ask for.
-const REQUESTS = { load, save, arrange, collapse };
+const REQUESTS = { load, arrange, collapse };
 
 chrome.runtime.onMessage.addListener((request, sender, respond) => {
   const handle = REQUESTS[request.type];
   if (!handle) return;
-  enqueue(() => handle(request)).then(() => respond());
+  enqueue(async () => {
+    await handle(request);
+    if (handle !== load) await saveNow(request.windowId);
+  }).then(() => respond());
   return true; // Answers later.
 });
 
