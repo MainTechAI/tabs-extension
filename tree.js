@@ -1,24 +1,7 @@
 // Tabs always keep their order in the tab bar. A tree only records each nested tab's parent.
-// It lives in session storage while the browser runs. A copy with hashed addresses goes to
-// local storage, because tab ids change when the browser restarts.
-
-const { session, local } = chrome.storage;
-const SAVED = "saved-";
-const MAX_SAVED = 20;
+// This file works out what a tree looks like and where tabs may go. store.js changes it.
 
 export const treeKey = (windowId) => `tree-${windowId}`;
-
-export async function loadTree(windowId, tabs) {
-  const key = treeKey(windowId);
-  const { [key]: tree } = await session.get(key);
-  if (tree) return tree;
-
-  const restored = await restoreTree(tabs);
-  await session.set({ [key]: restored });
-  return restored;
-}
-
-export const storeTree = (windowId, tree) => session.set({ [treeKey(windowId)]: tree });
 
 // One node per tab, in tab bar order. `size` counts the tab and everything nested under it.
 // A tab whose parent is gone moves up to the closest ancestor that still surrounds it.
@@ -95,103 +78,4 @@ function check(nodes, node, plan) {
   const pinned = nodes.filter(({ tab }) => tab.pinned).length;
   if (node.tab.pinned ? plan.before > pinned || plan.parent : plan.before < pinned) return;
   return plan;
-}
-
-export async function moveBranch(nodes, node, before) {
-  const ids = nodes.slice(node.index, node.index + node.size).map(({ tab }) => tab.id);
-  const forward = before > node.index;
-  if (forward && before === node.index + node.size) return;
-  for (const [offset, id] of ids.entries()) {
-    await chrome.tabs.move(id, { index: forward ? before - 1 : before + offset });
-  }
-}
-
-// Chromium can give a tab a new id when it puts it to sleep.
-export async function replaceTabId(oldId, newId) {
-  const rename = (id) => (Number(id) === oldId ? newId : Number(id));
-  for (const [key, tree] of Object.entries(await session.get(null))) {
-    const links = Object.entries(tree.parents ?? {});
-    if (!links.flat().some((id) => Number(id) === oldId)) continue;
-    const parents = Object.fromEntries(links.map((link) => link.map(rename)));
-    await session.set({ [key]: { ...tree, parents, collapsed: tree.collapsed.map(rename) } });
-  }
-}
-
-function hash(text) {
-  let value = 5381;
-  for (let i = 0; i < text.length; i++) value = (Math.imul(value, 33) ^ text.charCodeAt(i)) >>> 0;
-  return value.toString(36);
-}
-
-const hashTab = (tab) => hash(tab.pendingUrl || tab.url || "");
-
-let lastSaved;
-
-// Saves the tree for the next browser start. Private windows are never saved.
-export async function saveTree(tree, nodes) {
-  if (!nodes.length || nodes[0].tab.incognito) return;
-  const nested = nodes.some((node) => node.parent);
-  const tabs = nested
-    ? nodes.map(({ tab, parent }) => [
-        hashTab(tab),
-        parent ? parent.index : -1,
-        tree.collapsed.includes(tab.id) ? 1 : 0,
-      ])
-    : null;
-  const text = JSON.stringify(tabs);
-  if (text === lastSaved) return;
-  lastSaved = text;
-  const key = SAVED + tree.id;
-  await (nested ? local.set({ [key]: { time: Date.now(), tabs } }) : local.remove(key));
-}
-
-async function restoreTree(tabs) {
-  const blank = { id: crypto.randomUUID(), parents: {}, collapsed: [] };
-  if (!tabs.length || tabs[0].incognito) return blank;
-
-  const [stored, trees, windows] = await Promise.all([
-    local.get(null),
-    session.get(null),
-    chrome.windows.getAll(),
-  ]);
-  const inUse = new Set(windows.map(({ id }) => SAVED + trees[treeKey(id)]?.id));
-  const saved = Object.entries(stored)
-    .filter(([key]) => key.startsWith(SAVED) && !inUse.has(key))
-    .sort(([, a], [, b]) => b.time - a.time);
-  await local.remove(saved.slice(MAX_SAVED).map(([key]) => key));
-
-  const hashes = tabs.map(hashTab);
-  let best = { score: 0 };
-  for (const [key, snapshot] of saved.slice(0, MAX_SAVED)) {
-    const { found, score } = match(snapshot.tabs, hashes);
-    if (score * 2 >= snapshot.tabs.length && score > best.score) best = { key, snapshot, found, score };
-  }
-  if (!best.key) return blank;
-
-  const { snapshot, found } = best;
-  const tree = { ...blank, id: best.key.slice(SAVED.length) };
-  snapshot.tabs.forEach(([, parent, collapsed], i) => {
-    if (found[i] === undefined) return;
-    const { id } = tabs[found[i]];
-    while (parent >= 0 && found[parent] === undefined) parent = snapshot.tabs[parent][1];
-    if (parent >= 0) tree.parents[id] = tabs[found[parent]].id;
-    if (collapsed) tree.collapsed.push(id);
-  });
-  return tree;
-}
-
-// Finds which open tab each saved tab is now, or undefined.
-function match(savedTabs, hashes) {
-  const waiting = Map.groupBy(hashes.keys(), (i) => hashes[i]);
-  const found = savedTabs.map(([savedHash]) => waiting.get(savedHash)?.shift());
-  const score = found.filter((i) => i !== undefined).length;
-
-  // With the same number of tabs, one that changed address is still in the same place.
-  if (savedTabs.length === hashes.length) {
-    const taken = new Set(found);
-    found.forEach((tab, i) => {
-      if (tab === undefined && !taken.has(i)) found[i] = i;
-    });
-  }
-  return { found, score };
 }

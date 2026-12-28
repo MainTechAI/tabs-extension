@@ -1,5 +1,8 @@
 import { getSettings, isSleeping } from "./settings.js";
-import { buildNodes, loadTree, moveBranch, planStep, replaceTabId, rootOf } from "./tree.js";
+import {
+  arrange, collapse, forgetWindow, load, loadTree, moveBranch, replaceTabId, save,
+} from "./store.js";
+import { buildNodes, planStep, rootOf } from "./tree.js";
 
 // Kept in memory so a key press does not wait for storage.
 let settings = getSettings();
@@ -64,7 +67,9 @@ async function move(tabs, current, step) {
   const nodes = await getNodes(tabs);
   const node = nodes[current.index];
   const plan = planStep(nodes, node, step);
-  if (plan) await moveBranch(nodes, node, plan.before);
+  if (!plan) return;
+  await moveBranch(nodes, node, plan.before);
+  await save(current);
 }
 
 const COMMANDS = {
@@ -82,14 +87,24 @@ async function run(command, windowId) {
   if (current) await COMMANDS[command]?.(tabs, current);
 }
 
-// Run one thing at a time so rapid key presses never skip or repeat a tab.
+// Run one thing at a time so rapid key presses never skip or repeat a tab, and changes to a
+// tree never overlap.
 let queue = Promise.resolve();
-const enqueue = (task) => {
-  queue = queue.then(task).catch(console.error);
-};
+const enqueue = (task) => (queue = queue.then(task).catch(console.error));
 
 chrome.commands.onCommand.addListener((command, tab) => enqueue(() => run(command, tab?.windowId)));
 chrome.tabs.onReplaced.addListener((newId, oldId) => enqueue(() => replaceTabId(oldId, newId)));
+chrome.windows.onRemoved.addListener((windowId) => enqueue(() => forgetWindow(windowId)));
+
+// What the panel can ask for.
+const REQUESTS = { load, save, arrange, collapse };
+
+chrome.runtime.onMessage.addListener((request, sender, respond) => {
+  const handle = REQUESTS[request.type];
+  if (!handle) return;
+  enqueue(() => handle(request)).then(() => respond());
+  return true; // Answers later.
+});
 
 if (chrome.sidePanel) {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(console.error);

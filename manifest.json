@@ -3,7 +3,7 @@
   "name": "Tab Cycler",
   "version": "2.2.0",
   "description": "Cycle, search and arrange tabs in a tree with keyboard shortcuts and a side panel.",
-  "minimum_chrome_version": "121",
+  "minimum_chrome_version": "123",
   "icons": {
     "16": "assets/icon-16.png",
     "32": "assets/icon-32.png",
