@@ -1,8 +1,8 @@
 import { getSettings, isSleeping } from "./settings.js";
 import {
-  arrange, collapse, forgetWindow, load, loadTree, moveBranch, noteNewId, replaceTabId, save,
+  arrange, collapse, forgetWindow, load, loadTree, noteNewId, replaceTabId, save,
 } from "./store.js";
-import { buildNodes, planStep, rootOf } from "./tree.js";
+import { buildNodes, rootOf } from "./tree.js";
 
 // Kept in memory so a key press does not wait for storage.
 let settings = getSettings();
@@ -20,16 +20,11 @@ function findFrom(tabs, current, step, accepts) {
   }
 }
 
-async function getNodes(tabs) {
-  const { parents } = await loadTree(tabs[0].windowId, tabs);
-  return buildNodes(tabs, parents);
-}
-
 // A tab belongs to its tree, or to its browser tab group when it is not in a tree.
 async function getGroups(tabs) {
-  const nodes = await getNodes(tabs);
+  const { parents } = await loadTree(tabs[0].windowId, tabs);
   return new Map(
-    nodes.map((node) => {
+    buildNodes(tabs, parents).map((node) => {
       const root = rootOf(node);
       return [node.tab.id, root.size > 1 ? `tree ${root.tab.id}` : `group ${node.tab.groupId}`];
     }),
@@ -63,21 +58,15 @@ async function goToAudible(tabs, current) {
 }
 
 // Moves the current tab, with the tabs nested under it, past its neighbor.
-async function move(tabs, current, step) {
-  const nodes = await getNodes(tabs);
-  const node = nodes[current.index];
-  const plan = planStep(nodes, node, step);
-  if (!plan) return;
-  await moveBranch(nodes, node, plan.before);
-}
+const move = ({ id, windowId }, action) => arrange({ windowId, tabId: id, action });
 
 const COMMANDS = {
   "next-tab": (tabs, current) => cycle(tabs, current, 1),
   "previous-tab": (tabs, current) => cycle(tabs, current, -1),
   "last-used-tab": goToLastUsed,
   "next-audible-tab": goToAudible,
-  "move-tab-left": (tabs, current) => move(tabs, current, -1),
-  "move-tab-right": (tabs, current) => move(tabs, current, 1),
+  "move-tab-left": (tabs, current) => move(current, "up"),
+  "move-tab-right": (tabs, current) => move(current, "down"),
 };
 
 async function run(command, windowId) {
@@ -94,26 +83,31 @@ const enqueue = (task) => (queue = queue.then(task).catch(console.error));
 chrome.commands.onCommand.addListener((command, tab) => enqueue(() => run(command, tab?.windowId)));
 chrome.tabs.onReplaced.addListener((newId, oldId) => {
   noteNewId(oldId, newId);
-  enqueue(async () => (await replaceTabId(oldId, newId)).forEach((windowId) => scheduleSave(windowId)));
+  enqueue(async () => {
+    await replaceTabId(oldId, newId);
+    scheduleSave((await chrome.tabs.get(newId)).windowId);
+  });
 });
 
-// Saving trees, also while the panel is closed. Waits a moment to combine changes.
+// Saving trees, also while the panel is closed. Changes within a second are saved together.
 
 const saveTimers = new Map();
 const closingWindows = new Set();
 
-function scheduleSave(windowId, delay = 1000) {
+function scheduleSave(windowId) {
+  if (saveTimers.has(windowId)) return;
+  saveTimers.set(windowId, setTimeout(() => enqueue(() => saveNow(windowId)), 1000));
+}
+
+function cancelSave(windowId) {
   clearTimeout(saveTimers.get(windowId));
-  saveTimers.set(windowId, setTimeout(() => enqueue(() => saveNow(windowId)), delay));
+  saveTimers.delete(windowId);
 }
 
 async function saveNow(windowId) {
-  clearTimeout(saveTimers.get(windowId));
-  saveTimers.delete(windowId);
+  cancelSave(windowId);
   // Tabs close one by one with their window. That must not empty the saved tree.
-  if (closingWindows.has(windowId)) return;
-  const lookAgainAt = await save({ windowId });
-  if (lookAgainAt) scheduleSave(windowId, Math.max(lookAgainAt - Date.now(), 0) + 50);
+  if (!closingWindows.has(windowId)) await save({ windowId });
 }
 
 chrome.tabs.onUpdated.addListener((id, change, tab) => {
@@ -128,8 +122,7 @@ chrome.tabs.onRemoved.addListener((id, { windowId, isWindowClosing }) => {
   else scheduleSave(windowId);
 });
 chrome.windows.onRemoved.addListener((windowId) => {
-  clearTimeout(saveTimers.get(windowId));
-  saveTimers.delete(windowId);
+  cancelSave(windowId);
   enqueue(async () => {
     await forgetWindow(windowId);
     closingWindows.delete(windowId);

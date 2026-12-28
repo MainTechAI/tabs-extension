@@ -15,6 +15,7 @@ const SAVED = "saved-";
 const MAX_SAVED = 50;
 const RESTORE_TIME = 15_000; // Tabs can arrive one by one while a window is restored.
 const GRACE_TIME = 5_000; // The last look at them may run a little late.
+const SWITCH_TIME = 3_000; // How long a window may still turn out to match another copy.
 
 const queryTabs = (windowId) => chrome.tabs.query({ windowId });
 const storeTree = (windowId, tree) => session.set({ [treeKey(windowId)]: tree });
@@ -29,7 +30,7 @@ export async function loadTree(windowId, tabs) {
   const tree = stored ? structuredClone(stored) : { id: crypto.randomUUID(), parents: {}, collapsed: [] };
   if (!stored && !tabs[0]?.incognito) {
     // `links` and `folds` are changes made by the user while tabs are still arriving.
-    tree.restoring = { until: Date.now() + RESTORE_TIME, found: [], links: {}, folds: {} };
+    tree.restoring = { until: Date.now() + RESTORE_TIME, seen: [], found: [], links: {}, folds: {} };
   }
   if (tree.restoring) await restore(tree, tabs);
   if (JSON.stringify(tree) !== JSON.stringify(stored)) await storeTree(windowId, tree);
@@ -152,7 +153,6 @@ export async function moveBranch(nodes, node, before) {
   }
 }
 
-// Returns the windows whose tree changed.
 export async function replaceTabId(oldId, newId) {
   const rename = (id) => (id === oldId ? newId : id);
   const renameKeys = (object) =>
@@ -160,25 +160,22 @@ export async function replaceTabId(oldId, newId) {
   const renameLinks = (links) =>
     renameKeys(Object.fromEntries(Object.entries(links).map(([id, parent]) => [id, rename(parent)])));
 
-  const changed = [];
   for (const [key, tree] of Object.entries(await session.get(null))) {
     if (!tree.parents) continue;
     const renamed = { ...tree, parents: renameLinks(tree.parents), collapsed: tree.collapsed.map(rename) };
     if (tree.restoring) {
-      const { found, links, folds } = tree.restoring;
+      const { seen, found, links, folds } = tree.restoring;
       renamed.restoring = {
         ...tree.restoring,
+        seen: seen.map(rename),
         found: found.map(rename),
         links: renameLinks(links),
         folds: renameKeys(folds),
       };
     }
-    if (JSON.stringify(renamed) === JSON.stringify(tree)) continue;
-    await session.set({ [key]: renamed });
-    changed.push(Number(key.slice(treeKey("").length)));
+    if (JSON.stringify(renamed) !== JSON.stringify(tree)) await session.set({ [key]: renamed });
   }
   newIds.delete(oldId);
-  return changed;
 }
 
 export const forgetWindow = (windowId) => session.remove(treeKey(windowId));
@@ -193,8 +190,7 @@ function hash(text) {
 
 const hashTab = (tab) => hash(tab.pendingUrl || tab.url || "");
 
-// Brings this window's saved copy up to date. Private windows are never saved. While tabs may
-// still arrive, returns the time to look again.
+// Brings this window's saved copy up to date. Private windows are never saved.
 export async function save({ windowId }) {
   const tabs = await queryTabs(windowId);
   if (!tabs.length || tabs[0].incognito) return;
@@ -217,29 +213,36 @@ export async function save({ windowId }) {
   } else {
     await local.remove(key);
   }
-  return tree.restoring?.until;
 }
 
-// Matches the window with an older copy. Tabs that arrive later can make another copy fit
-// better, so this repeats until the time is up.
+// Matches the window with an older copy, again each time until the time is up. Tabs that arrive
+// first can fit a smaller copy, so new tabs may still change the choice for a moment. Closing
+// a tab never does, because then an outdated copy could fit better.
 async function restore(tree, tabs) {
   const { restoring } = tree;
-  const late = Date.now() - restoring.until;
-  if (late < GRACE_TIME) {
-    const copies = await readOlderCopies(tree.id);
+  const now = Date.now();
+  if (now < restoring.until + GRACE_TIME) {
+    let copies = await readOlderCopies(tree);
+    const hasNewTabs = tabs.some(({ id }) => !restoring.seen.includes(id));
+    if (tree.source && !(hasNewTabs && now < restoring.switchUntil)) {
+      copies = copies.filter(({ key }) => key === tree.source);
+    }
+    restoring.seen = tabs.map(({ id }) => id);
+
     const best = pickCopy(copies, tree, tabs);
     if (best) {
       tree.source = best.key;
+      restoring.switchUntil ??= now + SWITCH_TIME;
       restoring.found = fillGaps(best.found, tabs);
       applySaved(tree, best.saved);
     }
-    if (copies.length && late < 0) return;
+    if (copies.length && now < restoring.until) return;
   }
   delete tree.restoring;
 }
 
 // Copies that do not belong to an open window, newest first.
-async function readOlderCopies(ownId) {
+async function readOlderCopies({ id: ownId, source: ownSource }) {
   const [stored, trees, windows] = await Promise.all([
     local.get(null),
     session.get(null),
@@ -251,10 +254,12 @@ async function readOlderCopies(ownId) {
   const copies = Object.entries(stored)
     .filter(([key]) => key.startsWith(SAVED) && !own.has(key))
     .sort(([, a], [, b]) => b.time - a.time);
-  await local.remove(copies.slice(MAX_SAVED).map(([key]) => key));
-  return copies
-    .slice(0, MAX_SAVED)
-    .map(([key, { tabs }]) => ({ key, saved: tabs, isUsed: sources.has(key) }));
+  const outdated = copies
+    .slice(MAX_SAVED)
+    .map(([key]) => key)
+    .filter((key) => key !== ownSource && !sources.has(key));
+  await local.remove(outdated);
+  return copies.map(([key, { tabs }]) => ({ key, saved: tabs, isUsed: sources.has(key) }));
 }
 
 // The copy that has the most in common with the open tabs, at least half. Of equal copies it
@@ -262,10 +267,11 @@ async function readOlderCopies(ownId) {
 function pickCopy(copies, tree, tabs) {
   let best = null;
   for (const { key, saved, isUsed } of copies) {
-    const found = findTabs(saved, key === tree.source ? tree.restoring.found : [], tabs);
+    const isCurrent = key === tree.source;
+    const found = findTabs(saved, isCurrent ? tree.restoring.found : [], tabs);
     const shared = found.filter((id) => id !== null).length;
     const likeness = shared / (saved.length + tabs.length - shared);
-    if (likeness < 0.5) continue;
+    if (likeness < 0.5 && !isCurrent) continue;
     if (!best || likeness > best.likeness || (likeness === best.likeness && best.isUsed && !isUsed)) {
       best = { key, saved, found, likeness, isUsed };
     }
