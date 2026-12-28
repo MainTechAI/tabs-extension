@@ -2,28 +2,34 @@
 // changes can never overwrite each other.
 //
 // While the browser runs, trees live in session storage and refer to tabs by id. Ids change
-// when the browser restarts, so a copy with hashed addresses goes to local storage.
+// when the browser restarts, so a copy with hashed addresses goes to local storage. Each
+// window writes only its own copy. Older copies are read but never changed, so a window that
+// is matched with the wrong one cannot damage it.
 
 import {
-  buildNodes, planDrop, planIndent, planOutdent, planStep, tidyLinks, treeKey,
+  buildNodes, isInsideGroup, planDrop, planIndent, planOutdent, planStep, rootOf, tidyLinks, treeKey,
 } from "./tree.js";
 
 const { session, local } = chrome.storage;
 const SAVED = "saved-";
-const MAX_SAVED = 20;
+const MAX_SAVED = 50;
 const RESTORE_TIME = 15_000; // Tabs can arrive one by one while a window is restored.
+const GRACE_TIME = 5_000; // The last look at them may run a little late.
 
 const queryTabs = (windowId) => chrome.tabs.query({ windowId });
 const storeTree = (windowId, tree) => session.set({ [treeKey(windowId)]: tree });
 
 export async function loadTree(windowId, tabs) {
+  // The tabs may already have ids that the stored tree does not know yet.
+  for (const [oldId, newId] of newIds) await replaceTabId(oldId, newId);
+
   const { [treeKey(windowId)]: stored } = await session.get(treeKey(windowId));
   if (stored && !stored.restoring) return stored;
 
   const tree = stored ? structuredClone(stored) : { id: crypto.randomUUID(), parents: {}, collapsed: [] };
   if (!stored && !tabs[0]?.incognito) {
     // `links` and `folds` are changes made by the user while tabs are still arriving.
-    tree.restoring = { until: Date.now() + RESTORE_TIME, key: null, found: [], links: {}, folds: {} };
+    tree.restoring = { until: Date.now() + RESTORE_TIME, found: [], links: {}, folds: {} };
   }
   if (tree.restoring) await restore(tree, tabs);
   if (JSON.stringify(tree) !== JSON.stringify(stored)) await storeTree(windowId, tree);
@@ -51,7 +57,7 @@ export async function arrange({ windowId, tabId, action, targetId = null, where 
   const target = find(targetId);
   if (!node || (targetId !== null && !target)) return;
   const plan = PLANS[action](nodes, node, target, where);
-  if (!plan) return;
+  if (!plan || (await isIncomplete(tree, rootOf(node)))) return;
 
   // The browser can refuse a move, so change the tree only afterwards.
   await moveBranch(nodes, node, plan.before);
@@ -75,8 +81,9 @@ export async function collapse({ windowId, tabId, collapsed }) {
 
 // The browser moves one tab or one tab group at a time. Groups that lie completely inside
 // the branch move as a whole, which keeps their name and color.
-function splitIntoUnits(nodes, node) {
+function splitIntoUnits(nodes, node, before) {
   const units = [];
+  const joinsGroup = isInsideGroup(nodes, before);
   const end = node.index + node.size;
   const groupOf = (index) => nodes[index]?.tab.groupId ?? -1;
   for (let i = node.index; i < end; ) {
@@ -90,7 +97,7 @@ function splitIntoUnits(nodes, node) {
         continue;
       }
     }
-    units.push({ tabId: nodes[i].tab.id, size: 1 });
+    units.push({ tabId: nodes[i].tab.id, size: 1, staysUngrouped: groupId < 0 && !joinsGroup });
     i++;
   }
   return units;
@@ -100,14 +107,23 @@ function splitIntoUnits(nodes, node) {
 const newIds = new Map();
 export const noteNewId = (oldId, newId) => newIds.set(oldId, newId);
 
-async function moveUnit({ groupId, tabId }, index) {
-  if (groupId !== undefined) return chrome.tabGroups.move(groupId, { index });
+async function moveTab(tabId, index) {
   try {
-    await chrome.tabs.move(tabId, { index });
+    return await chrome.tabs.move(tabId, { index });
   } catch (error) {
     await new Promise((resolve) => setTimeout(resolve, 50));
     if (!newIds.has(tabId)) throw error;
-    await chrome.tabs.move(newIds.get(tabId), { index });
+    return chrome.tabs.move(newIds.get(tabId), { index });
+  }
+}
+
+async function moveUnit({ groupId, tabId, staysUngrouped }, index) {
+  if (groupId !== undefined) return chrome.tabGroups.move(groupId, { index });
+  // Firefox answers with a list, and adds a tab to the group it lands next to.
+  const [tab] = [await moveTab(tabId, index)].flat();
+  if (staysUngrouped && tab?.groupId >= 0) {
+    await chrome.tabs.ungroup(tab.id);
+    if ((await chrome.tabs.get(tab.id)).index !== index) await chrome.tabs.move(tab.id, { index });
   }
 }
 
@@ -119,7 +135,7 @@ export async function moveBranch(nodes, node, before) {
   const moved = [];
   let movedSize = 0;
   try {
-    for (const unit of splitIntoUnits(nodes, node)) {
+    for (const unit of splitIntoUnits(nodes, node, before)) {
       await moveUnit(unit, forward ? before - unit.size : before + movedSize);
       moved.push(unit);
       movedSize += unit.size;
@@ -177,81 +193,98 @@ function hash(text) {
 
 const hashTab = (tab) => hash(tab.pendingUrl || tab.url || "");
 
-// Brings the saved copy up to date. Private windows are never saved. While a window is being
-// restored nothing is overwritten. Then this returns the time to try again.
+// Brings this window's saved copy up to date. Private windows are never saved. While tabs may
+// still arrive, returns the time to look again.
 export async function save({ windowId }) {
   const tabs = await queryTabs(windowId);
   if (!tabs.length || tabs[0].incognito) return;
   const tree = await loadTree(windowId, tabs);
-  if (tree.restoring) return tree.restoring.until;
 
   const key = SAVED + tree.id;
   const nodes = buildNodes(tabs, tree.parents);
-  if (!nodes.some((node) => node.parent)) return void (await local.remove(key));
-
-  const saved = nodes.map(({ tab, parent }) => [
-    hashTab(tab),
-    parent ? parent.index : -1,
-    tree.collapsed.includes(tab.id) ? 1 : 0,
-  ]);
-  const { [key]: old } = await local.get(key);
-  if (JSON.stringify(old?.tabs) !== JSON.stringify(saved)) {
-    await local.set({ [key]: { time: Date.now(), tabs: saved } });
+  // A window that came from an older copy is saved even without nested tabs. Otherwise the
+  // older copy would bring back a tree that the user took apart.
+  if (tree.source || nodes.some((node) => node.parent)) {
+    const saved = nodes.map(({ tab, parent }) => [
+      hashTab(tab),
+      parent ? parent.index : -1,
+      tree.collapsed.includes(tab.id) ? 1 : 0,
+    ]);
+    const { [key]: old } = await local.get(key);
+    if (JSON.stringify(old?.tabs) !== JSON.stringify(saved)) {
+      await local.set({ [key]: { time: Date.now(), tabs: saved } });
+    }
+  } else {
+    await local.remove(key);
   }
+  return tree.restoring?.until;
 }
 
-// Matches the window with a saved tree. More tabs can make another saved tree fit better, so
-// the choice is only final when it fits exactly or the time is up.
+// Matches the window with an older copy. Tabs that arrive later can make another copy fit
+// better, so this repeats until the time is up.
 async function restore(tree, tabs) {
   const { restoring } = tree;
-  if (Date.now() > restoring.until) {
-    delete tree.restoring;
-    return;
+  const late = Date.now() - restoring.until;
+  if (late < GRACE_TIME) {
+    const copies = await readOlderCopies(tree.id);
+    const best = pickCopy(copies, tree, tabs);
+    if (best) {
+      tree.source = best.key;
+      restoring.found = fillGaps(best.found, tabs);
+      applySaved(tree, best.saved);
+    }
+    if (copies.length && late < 0) return;
   }
-  const candidates = await findUnusedTrees(tree.id);
-  const best = pickSavedTree(candidates, restoring, tabs);
-  if (best) {
-    tree.id = best.key.slice(SAVED.length);
-    restoring.key = best.key;
-    restoring.found = fillGaps(best.found, tabs);
-    applySaved(tree, best.saved);
-  }
-  const settled = best
-    ? best.saved.length === tabs.length && !restoring.found.includes(null)
-    : !candidates.length;
-  if (settled) delete tree.restoring;
+  delete tree.restoring;
 }
 
-// Saved trees that no other open window uses, newest first.
-async function findUnusedTrees(ownId) {
+// Copies that do not belong to an open window, newest first.
+async function readOlderCopies(ownId) {
   const [stored, trees, windows] = await Promise.all([
     local.get(null),
     session.get(null),
     chrome.windows.getAll(),
   ]);
-  const inUse = new Set(windows.map(({ id }) => trees[treeKey(id)]?.id).filter((id) => id !== ownId));
-  const unused = Object.entries(stored)
-    .filter(([key]) => key.startsWith(SAVED) && !inUse.has(key.slice(SAVED.length)))
+  const openTrees = windows.map(({ id }) => trees[treeKey(id)]).filter(Boolean);
+  const own = new Set([ownId, ...openTrees.map(({ id }) => id)].map((id) => SAVED + id));
+  const sources = new Set(openTrees.filter(({ id }) => id !== ownId).map(({ source }) => source));
+  const copies = Object.entries(stored)
+    .filter(([key]) => key.startsWith(SAVED) && !own.has(key))
     .sort(([, a], [, b]) => b.time - a.time);
-  await local.remove(unused.slice(MAX_SAVED).map(([key]) => key));
-  return unused.slice(0, MAX_SAVED).map(([key, { tabs }]) => ({ key, saved: tabs }));
+  await local.remove(copies.slice(MAX_SAVED).map(([key]) => key));
+  return copies
+    .slice(0, MAX_SAVED)
+    .map(([key, { tabs }]) => ({ key, saved: tabs, isUsed: sources.has(key) }));
 }
 
-function pickSavedTree(candidates, restoring, tabs) {
+// The copy that has the most in common with the open tabs, at least half. Of equal copies it
+// takes one that no other window uses, then the newest.
+function pickCopy(copies, tree, tabs) {
   let best = null;
-  for (const { key, saved } of candidates) {
-    const isCurrent = key === restoring.key;
-    const found = findTabs(saved, isCurrent ? restoring.found : [], tabs);
-    const nested = saved.map(([, parent], i) => [parent, i]).filter(([parent]) => parent >= 0);
-    // Count nested pairs, because a few common addresses alone prove nothing.
-    const links = nested.filter(([parent, i]) => found[i] !== null && found[parent] !== null).length;
-    if (!isCurrent && (!links || links * 2 < nested.length)) continue;
-    const missing = found.filter((id) => id === null).length;
-    if (!best || links > best.links || (links === best.links && missing < best.missing)) {
-      best = { key, saved, found, links, missing };
+  for (const { key, saved, isUsed } of copies) {
+    const found = findTabs(saved, key === tree.source ? tree.restoring.found : [], tabs);
+    const shared = found.filter((id) => id !== null).length;
+    const likeness = shared / (saved.length + tabs.length - shared);
+    if (likeness < 0.5) continue;
+    if (!best || likeness > best.likeness || (likeness === best.likeness && best.isUsed && !isUsed)) {
+      best = { key, saved, found, likeness, isUsed };
     }
   }
   return best;
+}
+
+// Whether tabs of this tree are still missing. Rearranging it now would cut them off.
+async function isIncomplete(tree, root) {
+  if (!tree.restoring || !tree.source) return false;
+  const { [tree.source]: copy } = await local.get(tree.source);
+  const { found } = tree.restoring;
+  return Boolean(
+    copy?.tabs.some(([, parent], i) => {
+      if (found[i] !== null) return false;
+      while (parent >= 0 && found[parent] !== root.tab.id) parent = copy.tabs[parent][1];
+      return parent >= 0;
+    }),
+  );
 }
 
 function applySaved(tree, saved) {

@@ -112,13 +112,14 @@ async function saveNow(windowId) {
   saveTimers.delete(windowId);
   // Tabs close one by one with their window. That must not empty the saved tree.
   if (closingWindows.has(windowId)) return;
-  const retryAt = await save({ windowId });
-  if (retryAt) scheduleSave(windowId, Math.max(retryAt - Date.now(), 0) + 50);
+  const lookAgainAt = await save({ windowId });
+  if (lookAgainAt) scheduleSave(windowId, Math.max(lookAgainAt - Date.now(), 0) + 50);
 }
 
 chrome.tabs.onUpdated.addListener((id, change, tab) => {
   if (change.url) scheduleSave(tab.windowId);
 });
+chrome.tabs.onCreated.addListener(({ windowId }) => scheduleSave(windowId));
 chrome.tabs.onMoved.addListener((id, { windowId }) => scheduleSave(windowId));
 chrome.tabs.onAttached.addListener((id, { newWindowId }) => scheduleSave(newWindowId));
 chrome.tabs.onDetached.addListener((id, { oldWindowId }) => scheduleSave(oldWindowId));

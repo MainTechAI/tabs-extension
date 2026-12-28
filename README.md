@@ -62,8 +62,10 @@ may do the same.
 ## Privacy
 
 Your browser will say the extension can see your tabs or browsing history and manage tab
-groups. It needs that to show tab titles in the panel and to move groups in one piece. It doesn't collect anything. To bring trees back after a
-restart it keeps scrambled tab addresses on your computer, never for private windows.
+groups. It needs that to show tab titles in the panel and to move groups in one piece.
+
+It doesn't collect anything. To bring trees back after a restart it keeps scrambled tab
+addresses on your computer, never for private windows.
 
 ## License
 

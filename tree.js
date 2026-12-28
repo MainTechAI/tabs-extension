@@ -78,12 +78,17 @@ export function planOutdent(nodes, node) {
   return check(nodes, node, { before: parent.index + parent.size, parent: parent.parent });
 }
 
+// Whether a place in the tab bar is between two tabs of the same browser tab group.
+export function isInsideGroup(nodes, before) {
+  const groupOf = (index) => nodes[index]?.tab.groupId ?? -1;
+  return groupOf(before) >= 0 && groupOf(before) === groupOf(before - 1);
+}
+
 // The browser cannot put a tab group in the middle of another one.
 function breaksGroup(nodes, node, before) {
   if (before === node.index || before === node.index + node.size) return false; // stays put
-  const groupOf = (index) => nodes[index]?.tab.groupId ?? -1;
-  const outer = groupOf(before);
-  if (outer < 0 || groupOf(before - 1) !== outer) return false;
+  if (!isInsideGroup(nodes, before)) return false;
+  const outer = nodes[before].tab.groupId;
   const branch = nodes.slice(node.index, node.index + node.size);
   return branch.some(({ tab }) => tab.groupId >= 0 && tab.groupId !== outer);
 }
