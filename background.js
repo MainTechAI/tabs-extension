@@ -1,4 +1,14 @@
 import { getSettings, isSleeping } from "./settings.js";
+import {
+  arrange, collapse, forgetWindow, load, loadTree, noteNewId, replaceTabId, save,
+} from "./store.js";
+import { buildNodes, rootOf } from "./tree.js";
+
+// Kept in memory so a key press does not wait for storage.
+let settings = getSettings();
+chrome.storage.sync.onChanged.addListener(() => {
+  settings = getSettings();
+});
 
 const activate = (tab) => chrome.tabs.update(tab.id, { active: true });
 
@@ -10,24 +20,35 @@ function findFrom(tabs, current, step, accepts) {
   }
 }
 
-async function cycle(tabs, current, step) {
-  const { skipSleeping, skipPinned, stayInGroup } = await getSettings();
-  const target = findFrom(
-    tabs,
-    current,
-    step,
-    (tab) =>
-      !(skipSleeping && isSleeping(tab)) &&
-      !(skipPinned && tab.pinned) &&
-      !(stayInGroup && tab.groupId !== current.groupId),
+// A tab belongs to its tree, or to its browser tab group when it is not in a tree.
+async function getGroups(tabs) {
+  const { parents } = await loadTree(tabs[0].windowId, tabs);
+  return new Map(
+    buildNodes(tabs, parents).map((node) => {
+      const root = rootOf(node);
+      return [node.tab.id, root.size > 1 ? `tree ${root.tab.id}` : `group ${node.tab.groupId}`];
+    }),
   );
+}
+
+async function cycle(tabs, current, step) {
+  const { skipSleeping, skipPinned, stayInGroup } = await settings;
+  const groups = stayInGroup ? await getGroups(tabs) : null;
+  const accepts = (tab) =>
+    !(skipPinned && tab.pinned) && (!groups || groups.get(tab.id) === groups.get(current.id));
+
+  // With no awake tab left, wake a sleeping one instead of doing nothing.
+  const target =
+    (skipSleeping && findFrom(tabs, current, step, (tab) => accepts(tab) && !isSleeping(tab))) ||
+    findFrom(tabs, current, step, accepts);
   if (target) await activate(target);
 }
 
 async function goToLastUsed(tabs, current) {
-  const [target] = tabs
-    .filter((tab) => tab !== current)
-    .sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0));
+  let target;
+  for (const tab of tabs) {
+    if (tab !== current && !(target?.lastAccessed >= (tab.lastAccessed ?? 0))) target = tab;
+  }
   if (target) await activate(target);
 }
 
@@ -36,21 +57,16 @@ async function goToAudible(tabs, current) {
   if (target) await activate(target);
 }
 
-async function move(tabs, current, step) {
-  const neighbor = tabs[current.index + step];
-  // Pinned and unpinned tabs cannot trade places.
-  if (neighbor?.pinned === current.pinned) {
-    await chrome.tabs.move(current.id, { index: neighbor.index });
-  }
-}
+// Moves the current tab, with the tabs nested under it, past its neighbor.
+const move = ({ id, windowId }, action) => arrange({ windowId, tabId: id, action });
 
 const COMMANDS = {
   "next-tab": (tabs, current) => cycle(tabs, current, 1),
   "previous-tab": (tabs, current) => cycle(tabs, current, -1),
   "last-used-tab": goToLastUsed,
   "next-audible-tab": goToAudible,
-  "move-tab-left": (tabs, current) => move(tabs, current, -1),
-  "move-tab-right": (tabs, current) => move(tabs, current, 1),
+  "move-tab-left": (tabs, current) => move(current, "up"),
+  "move-tab-right": (tabs, current) => move(current, "down"),
 };
 
 async function run(command, windowId) {
@@ -59,11 +75,71 @@ async function run(command, windowId) {
   if (current) await COMMANDS[command]?.(tabs, current);
 }
 
-// Run one command at a time so rapid key presses never skip or repeat a tab.
+// Run one thing at a time so rapid key presses never skip or repeat a tab, and changes to a
+// tree never overlap.
 let queue = Promise.resolve();
+const enqueue = (task) => (queue = queue.then(task).catch(console.error));
 
-chrome.commands.onCommand.addListener((command, tab) => {
-  queue = queue.then(() => run(command, tab?.windowId)).catch(console.error);
+chrome.commands.onCommand.addListener((command, tab) => enqueue(() => run(command, tab?.windowId)));
+chrome.tabs.onReplaced.addListener((newId, oldId) => {
+  noteNewId(oldId, newId);
+  enqueue(async () => {
+    await replaceTabId(oldId, newId);
+    scheduleSave((await chrome.tabs.get(newId)).windowId);
+  });
+});
+
+// Saving trees, also while the panel is closed. Changes within a second are saved together.
+
+const saveTimers = new Map();
+const closingWindows = new Set();
+
+function scheduleSave(windowId) {
+  if (saveTimers.has(windowId)) return;
+  saveTimers.set(windowId, setTimeout(() => enqueue(() => saveNow(windowId)), 1000));
+}
+
+function cancelSave(windowId) {
+  clearTimeout(saveTimers.get(windowId));
+  saveTimers.delete(windowId);
+}
+
+async function saveNow(windowId) {
+  cancelSave(windowId);
+  // Tabs close one by one with their window. That must not empty the saved tree.
+  if (!closingWindows.has(windowId)) await save({ windowId });
+}
+
+chrome.tabs.onUpdated.addListener((id, change, tab) => {
+  if (change.url) scheduleSave(tab.windowId);
+});
+chrome.tabs.onCreated.addListener(({ windowId }) => scheduleSave(windowId));
+chrome.tabs.onMoved.addListener((id, { windowId }) => scheduleSave(windowId));
+chrome.tabs.onAttached.addListener((id, { newWindowId }) => scheduleSave(newWindowId));
+chrome.tabs.onDetached.addListener((id, { oldWindowId }) => scheduleSave(oldWindowId));
+chrome.tabs.onRemoved.addListener((id, { windowId, isWindowClosing }) => {
+  if (isWindowClosing) closingWindows.add(windowId);
+  else scheduleSave(windowId);
+});
+chrome.windows.onRemoved.addListener((windowId) => {
+  cancelSave(windowId);
+  enqueue(async () => {
+    await forgetWindow(windowId);
+    closingWindows.delete(windowId);
+  });
+});
+
+// What the panel can ask for.
+const REQUESTS = { load, arrange, collapse };
+
+chrome.runtime.onMessage.addListener((request, sender, respond) => {
+  const handle = REQUESTS[request.type];
+  if (!handle) return;
+  enqueue(async () => {
+    await handle(request);
+    if (handle !== load) await saveNow(request.windowId);
+  }).then(() => respond());
+  return true; // Answers later.
 });
 
 if (chrome.sidePanel) {

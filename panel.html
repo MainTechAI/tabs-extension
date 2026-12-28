@@ -7,17 +7,29 @@
     <script type="module" src="panel.js"></script>
   </head>
   <body>
-    <header>
-      <input id="search" type="search" placeholder="Search tabs" aria-label="Search tabs" autofocus>
-      <p id="count" role="status"></p>
+    <header class="glass">
+      <input id="search" type="search" placeholder="Search tabs" aria-label="Search tabs"
+        role="combobox" aria-haspopup="tree" aria-controls="tabs" aria-expanded="true" autofocus>
+      <span id="count" role="status"></span>
     </header>
-    <ul id="tabs" aria-label="Tabs"></ul>
-    <footer>
+
+    <ul id="tabs" role="tree" aria-label="Tabs"></ul>
+
+    <footer class="glass">
+      <button id="shortcuts" type="button" title="Change shortcuts"></button>
+      <button id="more" type="button" popovertarget="options" aria-label="Options" title="Options">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5h6m4 0h2M2 11h2m4 0h6"/><circle cx="10" cy="5" r="2"/><circle cx="6" cy="11" r="2"/></svg>
+      </button>
+    </footer>
+
+    <div id="options" class="glass" popover>
       <h2>When cycling</h2>
       <label><input type="checkbox" name="skipSleeping"> Skip sleeping tabs</label>
       <label><input type="checkbox" name="skipPinned"> Skip pinned tabs</label>
-      <label><input type="checkbox" name="stayInGroup"> Stay in the current tab group</label>
-      <button id="shortcuts" type="button">Change shortcuts</button>
-    </footer>
+      <label><input type="checkbox" name="stayInGroup"> Stay in the current group</label>
+      <h2>Arranging tabs</h2>
+      <p>Drag a tab to move it. Drop it on another tab to nest it there.</p>
+      <p>With the keyboard, hold <kbd>Alt</kbd> and press an arrow key on a tab.</p>
+    </div>
   </body>
 </html>
