@@ -130,9 +130,14 @@ function shownNode(node) {
   return node;
 }
 
+let started = 0;
+let drawn = 0;
+
 async function render() {
+  const turn = ++started;
   const [tabs, tree] = await Promise.all([chrome.tabs.query({ windowId }), readTree()]);
-  if (draggedId !== null || windowClosing) return;
+  if (turn < drawn || draggedId !== null || windowClosing) return; // A newer one was faster.
+  drawn = turn;
   nodes = buildNodes(tabs, tree.parents);
 
   const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);

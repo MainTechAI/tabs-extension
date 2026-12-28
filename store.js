@@ -15,7 +15,7 @@ const SAVED = "saved-";
 const MAX_SAVED = 50;
 const RESTORE_TIME = 15_000; // Tabs can arrive one by one while a window is restored.
 const GRACE_TIME = 5_000; // The last look at them may run a little late.
-const SWITCH_TIME = 3_000; // How long a window may still turn out to match another copy.
+const SWITCH_TIME = 4_000; // How long a window may still turn out to match another copy.
 
 const queryTabs = (windowId) => chrome.tabs.query({ windowId });
 const storeTree = (windowId, tree) => session.set({ [treeKey(windowId)]: tree });
@@ -58,7 +58,14 @@ export async function arrange({ windowId, tabId, action, targetId = null, where 
   const target = find(targetId);
   if (!node || (targetId !== null && !target)) return;
   const plan = PLANS[action](nodes, node, target, where);
-  if (!plan || (await isIncomplete(tree, rootOf(node)))) return;
+  if (!plan) return;
+
+  // Leave trees alone that are being moved, or moved past, while tabs of theirs are missing.
+  const first = Math.min(node.index, plan.before);
+  const last = Math.max(node.index + node.size, plan.before);
+  for (const root of new Set(nodes.slice(first, last).map(rootOf))) {
+    if (await isIncomplete(tree, root)) return;
+  }
 
   // The browser can refuse a move, so change the tree only afterwards.
   await moveBranch(nodes, node, plan.before);
@@ -122,10 +129,12 @@ async function moveUnit({ groupId, tabId, staysUngrouped }, index) {
   if (groupId !== undefined) return chrome.tabGroups.move(groupId, { index });
   // Firefox answers with a list, and adds a tab to the group it lands next to.
   const [tab] = [await moveTab(tabId, index)].flat();
-  if (staysUngrouped && tab?.groupId >= 0) {
-    await chrome.tabs.ungroup(tab.id);
-    if ((await chrome.tabs.get(tab.id)).index !== index) await chrome.tabs.move(tab.id, { index });
-  }
+  if (staysUngrouped && tab?.groupId >= 0) await leaveGroup(tab.id, index).catch(console.error);
+}
+
+async function leaveGroup(tabId, index) {
+  await chrome.tabs.ungroup(tabId);
+  if ((await chrome.tabs.get(tabId)).index !== index) await chrome.tabs.move(tabId, { index });
 }
 
 export async function moveBranch(nodes, node, before) {
@@ -164,10 +173,9 @@ export async function replaceTabId(oldId, newId) {
     if (!tree.parents) continue;
     const renamed = { ...tree, parents: renameLinks(tree.parents), collapsed: tree.collapsed.map(rename) };
     if (tree.restoring) {
-      const { seen, found, links, folds } = tree.restoring;
+      const { found, links, folds } = tree.restoring;
       renamed.restoring = {
         ...tree.restoring,
-        seen: seen.map(rename),
         found: found.map(rename),
         links: renameLinks(links),
         folds: renameKeys(folds),
@@ -216,33 +224,34 @@ export async function save({ windowId }) {
 }
 
 // Matches the window with an older copy, again each time until the time is up. Tabs that arrive
-// first can fit a smaller copy, so new tabs may still change the choice for a moment. Closing
-// a tab never does, because then an outdated copy could fit better.
+// first can fit a smaller copy, so for a moment another copy may take over, but only when it
+// contains a tab that just arrived. Otherwise closing a tab could bring back an outdated copy.
 async function restore(tree, tabs) {
   const { restoring } = tree;
   const now = Date.now();
   if (now < restoring.until + GRACE_TIME) {
-    let copies = await readOlderCopies(tree);
-    const hasNewTabs = tabs.some(({ id }) => !restoring.seen.includes(id));
-    if (tree.source && !(hasNewTabs && now < restoring.switchUntil)) {
-      copies = copies.filter(({ key }) => key === tree.source);
-    }
-    restoring.seen = tabs.map(({ id }) => id);
+    const copies = await readOlderCopies(tree);
+    const name = (tab) => `${tab.id} ${hashTab(tab)}`; // A loading tab gets its address later.
+    const seen = new Set(restoring.seen);
+    const arrived = tabs.filter((tab) => !seen.has(name(tab))).map(({ id }) => id);
+    restoring.seen = tabs.map(name);
 
-    const best = pickCopy(copies, tree, tabs);
+    const canSwitch = !tree.source || now < restoring.switchUntil;
+    const best = pickCopy(copies, tree, tabs, canSwitch ? arrived : []);
     if (best) {
       tree.source = best.key;
       restoring.switchUntil ??= now + SWITCH_TIME;
       restoring.found = fillGaps(best.found, tabs);
       applySaved(tree, best.saved);
     }
+    await removeOldCopies(copies, tree.source);
     if (copies.length && now < restoring.until) return;
   }
   delete tree.restoring;
 }
 
 // Copies that do not belong to an open window, newest first.
-async function readOlderCopies({ id: ownId, source: ownSource }) {
+async function readOlderCopies({ id: ownId }) {
   const [stored, trees, windows] = await Promise.all([
     local.get(null),
     session.get(null),
@@ -254,24 +263,25 @@ async function readOlderCopies({ id: ownId, source: ownSource }) {
   const copies = Object.entries(stored)
     .filter(([key]) => key.startsWith(SAVED) && !own.has(key))
     .sort(([, a], [, b]) => b.time - a.time);
-  const outdated = copies
-    .slice(MAX_SAVED)
-    .map(([key]) => key)
-    .filter((key) => key !== ownSource && !sources.has(key));
-  await local.remove(outdated);
   return copies.map(([key, { tabs }]) => ({ key, saved: tabs, isUsed: sources.has(key) }));
 }
 
+async function removeOldCopies(copies, source) {
+  const old = copies.slice(MAX_SAVED).filter(({ key, isUsed }) => !isUsed && key !== source);
+  if (old.length) await local.remove(old.map(({ key }) => key));
+}
+
 // The copy that has the most in common with the open tabs, at least half. Of equal copies it
-// takes one that no other window uses, then the newest.
-function pickCopy(copies, tree, tabs) {
+// takes one that no other window uses, then the newest. A copy other than the current one
+// must contain one of the tabs that just arrived.
+function pickCopy(copies, tree, tabs, arrived) {
   let best = null;
   for (const { key, saved, isUsed } of copies) {
     const isCurrent = key === tree.source;
     const found = findTabs(saved, isCurrent ? tree.restoring.found : [], tabs);
     const shared = found.filter((id) => id !== null).length;
     const likeness = shared / (saved.length + tabs.length - shared);
-    if (likeness < 0.5 && !isCurrent) continue;
+    if (!isCurrent && (likeness < 0.5 || !arrived.some((id) => found.includes(id)))) continue;
     if (!best || likeness > best.likeness || (likeness === best.likeness && best.isUsed && !isUsed)) {
       best = { key, saved, found, likeness, isUsed };
     }

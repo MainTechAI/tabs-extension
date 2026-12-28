@@ -27,14 +27,20 @@ export function buildNodes(tabs, parents) {
   return nodes;
 }
 
-// Drops links that no longer match what is shown. Links with a missing tab stay: it may be
-// closed, and its nested tabs still need the way to its parent, or be about to get a new id.
+// Makes the links match what is shown. Links that lead to no open tab stay, because the tab
+// they are about may be about to get a new id.
 export function tidyLinks(parents, nodes) {
   const open = new Map(nodes.map((node) => [node.tab.id, node]));
   return Object.fromEntries(
     Object.entries(parents).flatMap(([id, parent]) => {
       const node = open.get(Number(id));
-      if (!node || !open.has(parent)) return [[id, parent]];
+      const seen = new Set();
+      let ancestor = parent;
+      while (ancestor !== undefined && !open.has(ancestor) && !seen.has(ancestor)) {
+        seen.add(ancestor);
+        ancestor = parents[ancestor];
+      }
+      if (!node || !open.has(ancestor)) return [[id, parent]];
       return node.parent ? [[id, node.parent.tab.id]] : [];
     }),
   );
